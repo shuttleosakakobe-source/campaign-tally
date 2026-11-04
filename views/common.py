@@ -1,5 +1,6 @@
 """キャンペーン集計アプリ共通のヘルパー・定数。
 顧客マスターはkensaku（メンテナンス依頼アプリ）と同じスプレッドシートを参照する。"""
+import io
 import streamlit as st
 import pandas as pd
 import requests
@@ -54,8 +55,20 @@ def post_to_gas(payload):
 
 @st.cache_data(ttl=15)
 def read_csv_cached(url, **kwargs):
-    """Google SheetsのCSVをキャッシュ付きで読み込む共通ヘルパー（15秒キャッシュ）。"""
-    return pd.read_csv(url, dtype=str, **kwargs)
+    """Google SheetsのCSVをキャッシュ付きで読み込む共通ヘルパー（15秒キャッシュ）。
+    💡 pd.read_csv(url)はタイムアウトを指定できず、通信状況が悪いとリクエストが
+    ハングしたまま返ってこなくなり、画面が「読み込み中」のまま固まって見える
+    原因になっていた。requests.getで明示的にタイムアウトを設定してから
+    pd.read_csvに渡すことで、一定時間で確実にエラーとして打ち切られるようにする。
+    💡 呼び出し側がstorage_options={"User-Agent": ...}を渡してくる場合がある
+    （元はfsspec経由でpd.read_csvがURLを直接開く際にヘッダーを渡すためのもの）。
+    ここではrequests.get自体のheadersとして使うため、kwargsから取り出して
+    pd.read_csvには渡さない（io.StringIOにはstorage_optionsを渡せないため）。"""
+    storage_options = kwargs.pop("storage_options", None)
+    headers = storage_options if isinstance(storage_options, dict) else None
+    response = requests.get(url, timeout=20, headers=headers)
+    response.raise_for_status()
+    return pd.read_csv(io.StringIO(response.text), dtype=str, **kwargs)
 
 
 def lookup_customer(cust_code):
