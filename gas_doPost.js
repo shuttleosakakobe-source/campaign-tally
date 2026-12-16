@@ -92,8 +92,12 @@ var COL_CATEGORY = 8;
 var COL_KB_SALES = 9, COL_KB_PRICE = 10;
 var COL_SELLING_START = 11;   // 5件 x (記号,販売数,単価)
 var COL_INCREASE_START = 26;  // 5件 x (記号,サイクル,単価,数量)
+var COL_SWITCH_BEFORE = 46;   // 切替 変更前（商品,単価,数量）
+var COL_SWITCH_AFTER = 49;    // 切替 変更後（商品,単価,数量）
 var COL_CARE_AMOUNT = 55;
 var COL_STATUS = 56;
+var COL_SWITCH_BEFORE_CYCLE = 60; // 切替 変更前サイクル（後から一番右に追加した列）
+var COL_SWITCH_AFTER_CYCLE = 61;  // 切替 変更後サイクル
 
 function onOpen() {
   SpreadsheetApp.getUi()
@@ -103,8 +107,15 @@ function onOpen() {
 }
 
 // この申請1件分の「個数」「金額」を計算する（アプリ入力画面の計算式と同じ）
-// 💡 切替には金額の計算式が無いため、増加・切替カテゴリの個数・金額は
-//    増加分のみが対象（切替は集計に含まれない）。
+// 💡 切替の金額＝変更後の月額−変更前の月額（月額＝単価×(4÷サイクル)×数量、増加と同じ考え方）。
+//    サイクルが未入力・0の側は月額0として扱う。切替の個数は変更後の数量。
+//    増加・切替カテゴリは、増加分と切替分の合計を「増加」として集計する。
+function monthlyAmount_(price, cycle, qty) {
+  var c = Number(cycle) || 0;
+  if (!c) return 0;
+  return (Number(price) || 0) * (4 / c) * (Number(qty) || 0);
+}
+
 function computeCampaignRowTotals(row) {
   var category = row[COL_CATEGORY];
   var count = 0, amount = 0;
@@ -134,6 +145,16 @@ function computeCampaignRowTotals(row) {
       if (cycle) {
         amount += pr * (4 / cycle) * qty;
       }
+    }
+
+    // 切替（変更前・変更後の商品がどちらかでも入っていれば対象）
+    var beforeCode = String(row[COL_SWITCH_BEFORE] || "").trim();
+    var afterCode = String(row[COL_SWITCH_AFTER] || "").trim();
+    if (beforeCode || afterCode) {
+      var beforeMonthly = monthlyAmount_(row[COL_SWITCH_BEFORE + 1], row[COL_SWITCH_BEFORE_CYCLE], row[COL_SWITCH_BEFORE + 2]);
+      var afterMonthly = monthlyAmount_(row[COL_SWITCH_AFTER + 1], row[COL_SWITCH_AFTER_CYCLE], row[COL_SWITCH_AFTER + 2]);
+      amount += afterMonthly - beforeMonthly;
+      count += Number(row[COL_SWITCH_AFTER + 2]) || 0;
     }
 
   } else if (category === "ケアサービス") {

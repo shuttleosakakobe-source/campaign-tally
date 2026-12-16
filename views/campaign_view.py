@@ -25,8 +25,8 @@ _ENTRY_FORM_KEYS = (
     + [f"camp_sl_{field}_{i}" for i in range(SELLING_ROWS) for field in ("code", "sales", "price")]
     + [f"camp_ic_{field}_{i}" for i in range(INCREASE_ROWS) for field in ("code", "cycle", "price", "qty")]
     + [
-        "camp_ic_before_code", "camp_ic_before_price", "camp_ic_before_qty",
-        "camp_ic_after_code", "camp_ic_after_price", "camp_ic_after_qty",
+        "camp_ic_before_code", "camp_ic_before_cycle", "camp_ic_before_price", "camp_ic_before_qty",
+        "camp_ic_after_code", "camp_ic_after_cycle", "camp_ic_after_price", "camp_ic_after_qty",
         "camp_care_type", "camp_care_content", "camp_care_date", "camp_care_amount",
     ]
 )
@@ -41,11 +41,17 @@ _ENTRY_FORM_KEYS = (
 # 26〜45 増加 商品①〜⑤（1商品あたり4列＝商品記号/サイクル/単価/数量）,
 # 46 切替 変更前商品, 47 変更前単価, 48 変更前数量, 49 変更後商品, 50 変更後単価, 51 変更後数量,
 # 52 ケア種別, 53 サービス内容, 54 実施日, 55 金額,
-# 56 ステータス（申請中／承認済み／破棄）, 57 処理者, 58 処理日時, 59 備考・破棄理由
+# 56 ステータス（申請中／承認済み／破棄）, 57 処理者, 58 処理日時, 59 備考・破棄理由,
+# 60 切替 変更前サイクル, 61 切替 変更後サイクル
+# 💡 切替のサイクルは後から追加した項目。途中に列を挿入すると既存データの列位置が
+#    ずれて壊れるため、一番右（BI・BJ列）に追加している。
 STATUS_COL = 56
 APPROVER_COL = 57
 APPROVE_TIME_COL = 58
 COMMENT_COL = 59
+SWITCH_BEFORE_CYCLE_COL = 60
+SWITCH_AFTER_CYCLE_COL = 61
+LAST_COL = SWITCH_AFTER_CYCLE_COL
 
 # 💡 管理職チェックタブを表示できる権限（ユーザーマスターF列、kensakuと同じ値を流用）。
 #    権限0＝全権限（全拠点の申請を確認可）、権限1＝拠点の管理職（自分の拠点の申請のみ確認可）。
@@ -61,6 +67,23 @@ def _to_float(v):
         return float(str(v).strip())
     except (TypeError, ValueError):
         return 0.0
+
+
+def _monthly_amount(price, cycle, qty):
+    """1か月あたりの金額＝単価×(4÷サイクル)×数量（サイクルが未入力・0なら0）。増加と同じ計算式。"""
+    cycle_f = _to_float(cycle)
+    return _to_float(price) * (4 / cycle_f) * _to_float(qty) if cycle_f else 0.0
+
+
+def _switch_amount(price_before, cycle_before, qty_before, price_after, cycle_after, qty_after):
+    """切替の金額＝変更後の月額−変更前の月額（gas_doPost.js の computeCampaignRowTotals と同じ計算式）。"""
+    return (_monthly_amount(price_after, cycle_after, qty_after)
+            - _monthly_amount(price_before, cycle_before, qty_before))
+
+
+def _fmt_signed_amount(v):
+    """切替の金額表示用（マイナス＝ダウングレードもそのまま表示する）。"""
+    return f"{round(v):,}" if v else "0"
 
 
 def _fmt_amount(v):
@@ -133,8 +156,8 @@ def _entry_form_section(customer):
     sales_count = unit_price = ""
     selling_items = [("", "", "")] * SELLING_ROWS
     increase_items = [("", "", "", "")] * INCREASE_ROWS
-    product_before = price_before = qty_before = ""
-    product_after = price_after = qty_after = ""
+    product_before = cycle_before = price_before = qty_before = ""
+    product_after = cycle_after = price_after = qty_after = ""
     care_type = care_content = care_date_str = care_amount = ""
 
     if category == "きれいBOX":
@@ -186,15 +209,22 @@ def _entry_form_section(customer):
             st.write(f"**総合計：{_fmt_amount(ic_total) or 0} 円**")
         else:
             st.caption("変更前")
-            b1, b2, b3 = st.columns(3)
+            b1, b2, b3, b4, b5 = st.columns(5)
             product_before = b1.text_input("変更前商品", key="camp_ic_before_code")
-            price_before = b2.text_input("単価", key="camp_ic_before_price")
-            qty_before = b3.text_input("数量", key="camp_ic_before_qty")
+            cycle_before = b2.text_input("サイクル", key="camp_ic_before_cycle")
+            price_before = b3.text_input("単価", key="camp_ic_before_price")
+            qty_before = b4.text_input("数量", key="camp_ic_before_qty")
+            b5.metric("月額", f"{_fmt_amount(_monthly_amount(price_before, cycle_before, qty_before)) or 0} 円")
             st.caption("変更後")
-            a1, a2, a3 = st.columns(3)
+            a1, a2, a3, a4, a5 = st.columns(5)
             product_after = a1.text_input("変更後商品", key="camp_ic_after_code")
-            price_after = a2.text_input("単価", key="camp_ic_after_price")
-            qty_after = a3.text_input("数量", key="camp_ic_after_qty")
+            cycle_after = a2.text_input("サイクル", key="camp_ic_after_cycle")
+            price_after = a3.text_input("単価", key="camp_ic_after_price")
+            qty_after = a4.text_input("数量", key="camp_ic_after_qty")
+            a5.metric("月額", f"{_fmt_amount(_monthly_amount(price_after, cycle_after, qty_after)) or 0} 円")
+            # 💡 切替の金額＝変更後の月額−変更前の月額（月額＝単価×(4÷サイクル)×数量）
+            sw_amount = _switch_amount(price_before, cycle_before, qty_before, price_after, cycle_after, qty_after)
+            st.write(f"**切替の金額（変更後の月額−変更前の月額）：{_fmt_signed_amount(sw_amount)} 円**")
 
     elif category == "ケアサービス":
         c1, c2, c3, c4 = st.columns(4)
@@ -233,6 +263,7 @@ def _entry_form_section(customer):
                 product_after, price_after, qty_after,
                 care_type, care_content, care_date_str, care_amount,
                 "申請中", "", "", "",
+                cycle_before, cycle_after,
             ]
             with st.spinner("登録しています..."):
                 res = post_to_gas({
@@ -300,15 +331,22 @@ def _render_entry_readonly(row, key_prefix):
                 c4.text_input(f"数量 {i+1}", value=_val(row, base + 3), disabled=True, key=f"{key_prefix}_ic_qty_{i}")
         else:
             st.caption("変更前")
-            b1, b2, b3 = st.columns(3)
+            b1, b2, b3, b4 = st.columns(4)
             b1.text_input("変更前商品", value=_val(row, 46), disabled=True, key=f"{key_prefix}_before_code")
-            b2.text_input("単価", value=_val(row, 47), disabled=True, key=f"{key_prefix}_before_price")
-            b3.text_input("数量", value=_val(row, 48), disabled=True, key=f"{key_prefix}_before_qty")
+            b2.text_input("サイクル", value=_val(row, SWITCH_BEFORE_CYCLE_COL), disabled=True, key=f"{key_prefix}_before_cycle")
+            b3.text_input("単価", value=_val(row, 47), disabled=True, key=f"{key_prefix}_before_price")
+            b4.text_input("数量", value=_val(row, 48), disabled=True, key=f"{key_prefix}_before_qty")
             st.caption("変更後")
-            a1, a2, a3 = st.columns(3)
+            a1, a2, a3, a4 = st.columns(4)
             a1.text_input("変更後商品", value=_val(row, 49), disabled=True, key=f"{key_prefix}_after_code")
-            a2.text_input("単価", value=_val(row, 50), disabled=True, key=f"{key_prefix}_after_price")
-            a3.text_input("数量", value=_val(row, 51), disabled=True, key=f"{key_prefix}_after_qty")
+            a2.text_input("サイクル", value=_val(row, SWITCH_AFTER_CYCLE_COL), disabled=True, key=f"{key_prefix}_after_cycle")
+            a3.text_input("単価", value=_val(row, 50), disabled=True, key=f"{key_prefix}_after_price")
+            a4.text_input("数量", value=_val(row, 51), disabled=True, key=f"{key_prefix}_after_qty")
+            sw_amount = _switch_amount(
+                _val(row, 47), _val(row, SWITCH_BEFORE_CYCLE_COL), _val(row, 48),
+                _val(row, 50), _val(row, SWITCH_AFTER_CYCLE_COL), _val(row, 51),
+            )
+            st.write(f"**切替の金額（変更後の月額−変更前の月額）：{_fmt_signed_amount(sw_amount)} 円**")
 
     elif category == "ケアサービス":
         c1, c2, c3, c4 = st.columns(4)
@@ -328,7 +366,7 @@ def _render_entry_edit_form(row, key_prefix):
 
     updated_row = [
         ("" if pd.isna(row.iloc[i]) else str(row.iloc[i])) if i < len(row) else ""
-        for i in range(max(len(row), COMMENT_COL + 1))
+        for i in range(max(len(row), LAST_COL + 1))
     ]
 
     if category == "きれいBOX":
@@ -367,15 +405,21 @@ def _render_entry_edit_form(row, key_prefix):
                 updated_row[base + 3] = qty
         else:
             st.caption("変更前")
-            b1, b2, b3 = st.columns(3)
+            b1, b2, b3, b4 = st.columns(4)
             bc = b1.text_input("変更前商品", value=_val(row, 46), key=f"{key_prefix}_before_code")
-            bp = b2.text_input("単価", value=_val(row, 47), key=f"{key_prefix}_before_price")
-            bq = b3.text_input("数量", value=_val(row, 48), key=f"{key_prefix}_before_qty")
+            bcy = b2.text_input("サイクル", value=_val(row, SWITCH_BEFORE_CYCLE_COL), key=f"{key_prefix}_before_cycle")
+            bp = b3.text_input("単価", value=_val(row, 47), key=f"{key_prefix}_before_price")
+            bq = b4.text_input("数量", value=_val(row, 48), key=f"{key_prefix}_before_qty")
             st.caption("変更後")
-            a1, a2, a3 = st.columns(3)
+            a1, a2, a3, a4 = st.columns(4)
             ac = a1.text_input("変更後商品", value=_val(row, 49), key=f"{key_prefix}_after_code")
-            ap = a2.text_input("単価", value=_val(row, 50), key=f"{key_prefix}_after_price")
-            aq = a3.text_input("数量", value=_val(row, 51), key=f"{key_prefix}_after_qty")
+            acy = a2.text_input("サイクル", value=_val(row, SWITCH_AFTER_CYCLE_COL), key=f"{key_prefix}_after_cycle")
+            ap = a3.text_input("単価", value=_val(row, 50), key=f"{key_prefix}_after_price")
+            aq = a4.text_input("数量", value=_val(row, 51), key=f"{key_prefix}_after_qty")
+            sw_amount = _switch_amount(bp, bcy, bq, ap, acy, aq)
+            st.write(f"**切替の金額（変更後の月額−変更前の月額）：{_fmt_signed_amount(sw_amount)} 円**")
+            updated_row[SWITCH_BEFORE_CYCLE_COL] = bcy
+            updated_row[SWITCH_AFTER_CYCLE_COL] = acy
             updated_row[46] = bc
             updated_row[47] = bp
             updated_row[48] = bq
@@ -454,7 +498,7 @@ def _manager_check_section():
 def _update_status(row, row_id, status, comment):
     updated_row = [
         ("" if pd.isna(row.iloc[i]) else str(row.iloc[i])) if i < len(row) else ""
-        for i in range(max(len(row), COMMENT_COL + 1))
+        for i in range(max(len(row), LAST_COL + 1))
     ]
     updated_row[STATUS_COL] = status
     updated_row[APPROVER_COL] = st.session_state.get("user_name", "")
