@@ -6,7 +6,7 @@ import streamlit as st
 import pandas as pd
 from datetime import date, datetime, timedelta
 
-from views.common import lookup_customer, post_to_gas, read_csv_cached, get_current_role, BRANCH_CUSTOMER_CSV, CAMPAIGN_SHEET_URL, CAMPAIGN_SHEET_CSV, JST
+from views.common import lookup_customer, post_to_gas, read_campaign_rows, get_current_role, BRANCH_CUSTOMER_CSV, CAMPAIGN_SHEET_URL, JST
 
 CATEGORIES = ["きれいBOX", "セリング", "増加・切替", "ケアサービス"]
 CARE_TYPES = ["SM", "TMX", "MM", "その他"]
@@ -448,12 +448,10 @@ def _manager_check_section():
     st.caption("申請中のキャンペーン実績を確認し、承認または破棄できます。")
 
     if st.button("🔄 最新の申請を読み込む", key="camp_check_reload"):
-        read_csv_cached.clear()
+        read_campaign_rows.clear()
 
     try:
-        # 💡 1行目は見出し行なのでheader=0でスキップする（header=Noneのままだと
-        #    見出し行までデータ扱いになり、承認時に書き込む行番号が1つずれてしまう）。
-        df = read_csv_cached(CAMPAIGN_SHEET_CSV, header=0)
+        df = read_campaign_rows()
     except Exception as e:
         st.error(f"データ取得エラー: {e}")
         return
@@ -513,7 +511,7 @@ def _update_status(row, row_id, status, comment):
     })
     if res.get("status") == "success":
         st.toast(f"{status}にしました。", icon="✅")
-        read_csv_cached.clear()
+        read_campaign_rows.clear()
         st.rerun()
     else:
         st.error(f"更新に失敗しました: {res.get('message')}")
@@ -528,7 +526,7 @@ def _save_entry_edit(row_id, updated_row):
     })
     if res.get("status") == "success":
         st.toast("修正を保存しました。", icon="✅")
-        read_csv_cached.clear()
+        read_campaign_rows.clear()
         st.rerun()
     else:
         st.error(f"保存に失敗しました: {res.get('message')}")
@@ -539,10 +537,10 @@ def _past_data_section():
     st.caption("承認済み・破棄済みも含めた過去の申請を検索し、内容の修正や破棄ができます（申請中のものは「管理職チェック」タブで対応してください）。")
 
     if st.button("🔄 最新のデータを読み込む", key="camp_past_reload"):
-        read_csv_cached.clear()
+        read_campaign_rows.clear()
 
     try:
-        df = read_csv_cached(CAMPAIGN_SHEET_CSV, header=0)
+        df = read_campaign_rows()
     except Exception as e:
         st.error(f"データ取得エラー: {e}")
         return
@@ -625,10 +623,10 @@ def _my_history_section():
     st.caption("自分が登録したキャンペーン実績を、承認待ち・承認済み・破棄済みすべて確認できます（確認のみ・修正は管理職にご相談ください）。")
 
     if st.button("🔄 最新のデータを読み込む", key="camp_myhist_reload"):
-        read_csv_cached.clear()
+        read_campaign_rows.clear()
 
     try:
-        df = read_csv_cached(CAMPAIGN_SHEET_CSV, header=0)
+        df = read_campaign_rows()
     except Exception as e:
         st.error(f"データ取得エラー: {e}")
         return
@@ -686,10 +684,10 @@ def _ranking_section():
     st.caption("全拠点の承認済みデータが対象です。")
 
     if st.button("🔄 最新のデータを読み込む", key="camp_rank_reload"):
-        read_csv_cached.clear()
+        read_campaign_rows.clear()
 
     try:
-        df = read_csv_cached(CAMPAIGN_SHEET_CSV, header=0)
+        df = read_campaign_rows()
     except Exception as e:
         st.error(f"データ取得エラー: {e}")
         return

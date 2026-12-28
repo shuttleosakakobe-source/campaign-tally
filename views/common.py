@@ -22,7 +22,6 @@ BRANCH_CUSTOMER_CSV = {
 #  target_sheet_url、追加する行データ full_row を渡す）。
 GAS_URL = "https://script.google.com/macros/s/AKfycbwIaXIXAc38xwezFvMv6B36VFIqkvoYG3iSabfivztodbqD8ETyZrLPnaRCKRct-PnLOg/exec"
 CAMPAIGN_SHEET_URL = "https://docs.google.com/spreadsheets/d/1P_T6ZylVbu9FBK5HureFFMPz4wTujJOfB1FUgI8gaO4/edit?gid=0#gid=0"
-CAMPAIGN_SHEET_CSV = "https://docs.google.com/spreadsheets/d/1P_T6ZylVbu9FBK5HureFFMPz4wTujJOfB1FUgI8gaO4/gviz/tq?tqx=out:csv&gid=0"
 
 JST = timezone(timedelta(hours=+9), 'JST')
 
@@ -69,6 +68,24 @@ def read_csv_cached(url, **kwargs):
     response = requests.get(url, timeout=20, headers=headers)
     response.raise_for_status()
     return pd.read_csv(io.StringIO(response.text), dtype=str, **kwargs)
+
+
+@st.cache_data(ttl=15)
+def read_campaign_rows():
+    """集計用シートの全行をGAS経由で読み込む（15秒キャッシュ）。
+    💡 gvizのCSVは空白行やフィルタで隠れた行を飛ばすため、並び順から行番号を求めると
+    ずれて、承認時に別の申請を上書きしてしまう。GASから実際の行番号を受け取り、
+    「行番号＝index + 2」が必ず成り立つようにindexを付ける。"""
+    res = post_to_gas({"action": "READ_CAMPAIGN_ROWS"})
+    if res.get("status") != "success":
+        raise RuntimeError(res.get("message") or "集計用シートを読み込めませんでした。")
+    df = pd.DataFrame(
+        [r["values"] for r in res["rows"]],
+        columns=res["header"],
+        index=[r["row"] - 2 for r in res["rows"]],
+        dtype=object,
+    )
+    return df.where(df != "")  # 空欄はCSV読み込みのときと同じくNaNにそろえる
 
 
 def lookup_customer(cust_code):
