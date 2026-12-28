@@ -17,6 +17,10 @@ st.set_page_config(
     layout="wide"
 )
 
+# --- 休止中の案内（再開するときは、この3行を削除する） ---
+st.warning("🔧 キャンペーン集計アプリは、不具合を直すため休止しています。再開までお待ちください。")
+st.stop()
+
 # --- 2. セッション状態の初期化 ---
 if 'login_status' not in st.session_state: st.session_state.login_status = False
 if 'logout_requested' not in st.session_state: st.session_state.logout_requested = False
