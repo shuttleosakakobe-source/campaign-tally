@@ -25,6 +25,10 @@ function doPost(e) {
     var data = JSON.parse(e.postData.contents);
     var action = data.action;
 
+    // 行ずれ防止（このファイルの末尾の campaignGuard_）
+    var guarded = campaignGuard_(data);
+    if (guarded) return guarded;
+
     // ==========================================
     // キャンペーン実績入力（1行追加のみ）
     // 対象: views/campaign_view.py の CAMPAIGN_SHEET_URL
@@ -324,4 +328,77 @@ function createCampaignSummaryTrigger() {
     .timeBased()
     .everyHours(1)
     .create();
+}
+
+// ==========================================
+// 行ずれ防止（読み込みと、承認・破棄・修正の書き込み）
+// アプリは以前、CSV（gviz）の並び順をそのまま行番号として使っていた。gvizは空白行や
+// フィルタで隠れた行を飛ばすため行番号がずれ、別の申請の行を上書きしてしまっていた。
+// ・読み込み：実際の行番号を付けて全行を返す
+// ・書き込み：書き込み先の行が同じ申請かを確かめ、違う行なら書き込まずにエラーを返す
+// 対象はこのキャンペーン集計用シートだけに固定する（任意のシートを読めないようにするため）。
+// ==========================================
+var CAMPAIGN_GUARD_SHEET_ID = "1P_T6ZylVbu9FBK5HureFFMPz4wTujJOfB1FUgI8gaO4";
+var CAMPAIGN_GUARD_GID = 0;
+// 同じ申請かを見分ける列（0始まり）：タイムスタンプ・申請者・顧客コード・カテゴリ
+var CAMPAIGN_GUARD_KEY_COLS = [0, 1, 4, 8];
+
+function campaignGuardJson_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function campaignGuardSheet_() {
+  var sheets = SpreadsheetApp.openById(CAMPAIGN_GUARD_SHEET_ID).getSheets();
+  for (var i = 0; i < sheets.length; i++) {
+    if (sheets[i].getSheetId() === CAMPAIGN_GUARD_GID) return sheets[i];
+  }
+  throw new Error("集計用シートが見つかりません。");
+}
+
+// 「2026/12/08 7:05:01」と「2026/12/8 07:05:01」を同じとみなすため、数字の先頭の0を外して比べる
+function campaignGuardKey_(row) {
+  return CAMPAIGN_GUARD_KEY_COLS.map(function (c) {
+    var v = String(row[c] === undefined || row[c] === null ? "" : row[c]).trim();
+    return c === 0 ? v.replace(/\d+/g, function (d) { return String(Number(d)); }) : v;
+  }).join("\n");
+}
+
+// 担当する処理なら結果を返し、それ以外は null を返す（null のときは doPost の続きが動く）
+function campaignGuard_(data) {
+  if (data.action === "READ_CAMPAIGN_ROWS") {
+    var values = campaignGuardSheet_().getDataRange().getDisplayValues();
+    var rows = [];
+    for (var i = 1; i < values.length; i++) {
+      if (values[i].join("").trim() === "") continue;
+      rows.push({ "row": i + 1, "values": values[i] });
+    }
+    return campaignGuardJson_({ "status": "success", "header": values[0], "rows": rows });
+  }
+
+  if (data.action === "UPDATE_CAMPAIGN_STATUS" &&
+      String(data.target_sheet_url).indexOf(CAMPAIGN_GUARD_SHEET_ID) !== -1) {
+    var lock = LockService.getScriptLock();
+    lock.waitLock(20000);
+    try {
+      var sheet = campaignGuardSheet_();
+      var rowIndex = Number(data.row_index);
+      var updatedRow = data.updated_row;
+      var current = rowIndex >= 2 && rowIndex <= sheet.getLastRow()
+        ? sheet.getRange(rowIndex, 1, 1, updatedRow.length).getDisplayValues()[0]
+        : [];
+      if (campaignGuardKey_(current) !== campaignGuardKey_(updatedRow)) {
+        return campaignGuardJson_({
+          "status": "error",
+          "message": "集計表の行がずれているため、書き込みを止めました（他の申請は変わっていません）。最新のデータを読み込んでから、もう一度お試しください。"
+        });
+      }
+      sheet.getRange(rowIndex, 1, 1, updatedRow.length).setValues([updatedRow]);
+      SpreadsheetApp.flush();
+      return campaignGuardJson_({ "status": "success" });
+    } finally {
+      lock.releaseLock();
+    }
+  }
+  return null;
 }
